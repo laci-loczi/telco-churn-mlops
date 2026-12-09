@@ -1,0 +1,179 @@
+{
+  "computed_at": "2026-12-09T18:01:14+0100",
+  "current": {
+    "first_logged_at": 1796835552.0667968,
+    "last_logged_at": 1796835660.034998,
+    "log_rows": 1673,
+    "min_samples": 500,
+    "rows_after_contract": 1673,
+    "rows_in_window": 1673,
+    "source": "predictions/predictions.jsonl",
+    "store_versions": {
+      "none": 1673
+    }
+  },
+  "drifted_features": [],
+  "features": [
+    {
+      "drifted": false,
+      "feature": "MonthlyCharges",
+      "kind": "numeric",
+      "method": "psi",
+      "statistic": 0.0219,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "TotalCharges",
+      "kind": "numeric",
+      "method": "psi",
+      "statistic": 0.013,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "tenure",
+      "kind": "numeric",
+      "method": "psi",
+      "statistic": 0.0078,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "MultipleLines",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.003,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "StreamingTV",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0026,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "PhoneService",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0022,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "PaymentMethod",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.001,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "Partner",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0007,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "OnlineBackup",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0007,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "TechSupport",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0006,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "StreamingMovies",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0006,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "DeviceProtection",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0005,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "Dependents",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0004,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "gender",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0002,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "InternetService",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0001,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "OnlineSecurity",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0001,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "Contract",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0001,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "SeniorCitizen",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0,
+      "threshold": 0.1
+    },
+    {
+      "drifted": false,
+      "feature": "PaperlessBilling",
+      "kind": "categorical",
+      "method": "psi",
+      "statistic": 0.0,
+      "threshold": 0.1
+    }
+  ],
+  "method": "psi",
+  "reference": {
+    "dataset_md5": "3b0bfab28a8101b4e4fdd08025a5c235",
+    "path": "data/processed/train.csv",
+    "rows_after_contract": 5282,
+    "rows_raw": 5282
+  },
+  "threshold": 0.1,
+  "verdict": "NO_DRIFT"
+}

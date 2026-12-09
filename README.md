@@ -7,7 +7,8 @@ and [docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md).
 
 This repository grows across HW1–HW5 ([HOMEWORK.md](HOMEWORK.md)). Evidence:
 [docs/hw1.md](docs/hw1.md) (data versioning, tracking), [docs/hw2.md](docs/hw2.md)
-(validation and evaluation gates) and [docs/hw3.md](docs/hw3.md) (orchestration with Prefect).
+(validation and evaluation gates), [docs/hw3.md](docs/hw3.md) (orchestration with Prefect) and
+[docs/hw4.md](docs/hw4.md) (serving, canary rollout and rollback, metrics, SLO, alert, drift).
 
 ## What is where
 
@@ -25,6 +26,13 @@ This repository grows across HW1–HW5 ([HOMEWORK.md](HOMEWORK.md)). Evidence:
 | `src/mlops_project/flows.py`, `tasks.py` | the Prefect flow and its tasks (HW3) |
 | `reports/flow_runs.jsonl` | one record per flow run, success or failure (git-ignored) |
 | `src/mlops_project/` | the code; `src/main.py` is the CLI entry point |
+| `src/mlops_project/api.py`, `contract.py`, `metrics.py` | the prediction service, its request contract and its metrics (HW4) |
+| `serve.Dockerfile`, `Makefile` | the serving image (`make image`, GO only) and the HW4 commands |
+| `src/mlops_project/store.py`, `release.yaml` | publishing to `model-store/` (GO only) and the rollout plan |
+| `src/mlops_project/smoke.py` | the smoke test (in-process or against an endpoint) |
+| `k8s/` | kind cluster, model-store volume, `InferenceService` (v1) and its canary (v2), Job template |
+| `slo.yaml`, `prometheus/` | the availability SLO, Prometheus config, alert rules and their promtool tests |
+| `drift.yaml`, `src/mlops_project/drift.py` | the Evidently drift report (training split vs prediction log) |
 | `tests/` | unit tests (no dataset and no Docker needed) |
 
 ## Host ports
@@ -38,6 +46,11 @@ This project uses the **56xx** block, so it can run next to the course labs (whi
 | Silo console | `5611` → http://127.0.0.1:5611 | 9001 |
 | Postgres | `5632` | 5432 |
 | Prefect UI / API | `5620` → http://127.0.0.1:5620 (API: `/api`) | 4200 |
+| Prediction service on the host (`make serve-api`) | `5641` | – |
+| Prediction service image alone (`make run-image`) | `5642` | 8000 |
+| KServe ingress gateway (kind cluster `telco`) | `5650` | 30080 (nodePort) |
+| Prometheus (`make api-up`) | `5660` → http://127.0.0.1:5660 | 9090 |
+| Prediction service in Compose (profile `api`) | `5662` | 8000 |
 
 To change a port, edit it in `.env`. If you change `S3_API_PORT`, also run
 `dvc remote modify --local storage endpointurl http://127.0.0.1:<port>`.
@@ -106,6 +119,17 @@ uv run python src/main.py history              # runs by state, retries, schedul
 A fresh clone has no data in its Silo: see [docs/hw3.md](docs/hw3.md) ("Setup") for rebuilding
 dataset v2 from the public IBM file and seeding the remote. A Postgres volume created before
 HW3 needs the `prefectdb` database created once (same section).
+
+### Serving, rollout and monitoring (HW4)
+
+```bash
+make model-publish VERSION=v1     # publish the pipeline's model to model-store/ (GO only)
+make smoke-local VERSION=v1       # the smoke test in-process against it: PASS, exit 0
+make image                        # the serving image; refuses unless the gate said GO
+make test                         # every test; no Docker needed
+```
+
+[docs/hw4.md](docs/hw4.md) has the setup, the release and rollback runbook, and the evidence.
 
 ### Other commands
 
