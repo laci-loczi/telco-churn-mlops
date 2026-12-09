@@ -17,6 +17,15 @@ Everything else:
     demo-model-gate             make the model worse, show gate + register refusing, restore
     runs-for-data [--md5 MD5]   list runs trained on a data version (default: current)
     chain                       walk alias -> version -> run -> commit -> data md5
+
+Orchestration (HW3, needs the Prefect server from compose.yaml):
+    flow [--pull] [--push] [--register] [--require-committed]
+                                the training flow, run manually
+    flow --scheduled            the same flow with exactly the deployment's parameters
+    serve [--cron CRON]         create the deployment and execute its scheduled runs
+    history                     flow/task runs by state, retried tasks, deployments
+    runs [--last N]             the last N run records (reports/flow_runs.jsonl)
+    registry                    every registered version, its run and the alias
 """
 
 from __future__ import annotations
@@ -174,6 +183,84 @@ def cmd_chain(settings, args) -> None:
     print(f"remote URI     : {c['data_remote_uri']}")
 
 
+def _require_prefect_server() -> str:
+    """Refuse to run without the self-hosted server: an unset PREFECT_API_URL
+    would start a temporary server and throw the run history away."""
+    import os
+    import urllib.request
+
+    url = os.getenv("PREFECT_API_URL")
+    if not url:
+        raise SystemExit("PREFECT_API_URL is not set: copy it from .env.example into .env")
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=3):
+            return url
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"No Prefect server at {url} ({exc}). Start it: "
+                         "`docker compose up -d --wait`") from exc
+
+
+def cmd_flow(settings, args) -> None:
+    _require_prefect_server()
+    from .flows import scheduled_run, training_flow
+    from .orchestration import SCHEDULED_PARAMETERS
+
+    try:
+        if args.scheduled:
+            print(f"running the deployment's entry point with {SCHEDULED_PARAMETERS}")
+            verdict = scheduled_run()
+        else:
+            verdict = training_flow(pull=args.pull, push=args.push,
+                                    register_model_version=args.register,
+                                    require_committed_params=args.require_committed)
+    except Exception as exc:  # noqa: BLE001 -- the flow run is already recorded as Failed
+        sys.stdout.flush()
+        print(f"FLOW FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print("record: uv run python src/main.py runs --last 1", file=sys.stderr)
+        sys.exit(1)
+    print(f"flow finished: verdict {verdict.get('verdict')}")
+
+
+def cmd_serve(settings, args) -> None:
+    url = _require_prefect_server()
+    from .flows import serve
+    from .orchestration import DEPLOYMENT_NAME, SCHEDULED_PARAMETERS, TIMEZONE
+
+    print(f"serving telco-churn-training/{DEPLOYMENT_NAME} on cron '{args.cron}' "
+          f"({TIMEZONE}) with {SCHEDULED_PARAMETERS}")
+    print(f"UI: {url.removesuffix('/api')} -- Ctrl-C stops the process and pauses the schedule")
+    serve(args.cron)
+
+
+def cmd_history(settings, args) -> None:
+    _require_prefect_server()
+    from .history import format_history, collect_history
+
+    print(format_history(collect_history()))
+
+
+def cmd_registry(settings, args) -> None:
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient(settings.mlflow_tracking_uri)
+    name = settings.registered_model_name
+    versions = sorted(client.search_model_versions(f"name='{name}'"), key=lambda v: int(v.version))
+    alias = client.get_registered_model(name).aliases if versions else {}
+    print(f"{name}: {len(versions)} version(s); aliases {alias}")
+    for v in versions:
+        print(f"  v{v.version}  run {v.run_id}  created {v.creation_timestamp}")
+
+
+def cmd_runs(settings, args) -> None:
+    from .orchestration import RECORD_PATH, format_record, read_records
+
+    records = read_records(settings.project_root / RECORD_PATH)
+    if not records:
+        print(f"no records in {RECORD_PATH}")
+    for record in records[-args.last:]:
+        print(format_record(record))
+
+
 COMMANDS = {
     "validate": cmd_validate,
     "prepare": cmd_prepare,
@@ -189,6 +276,11 @@ COMMANDS = {
     "demo-model-gate": cmd_demo_model_gate,
     "runs-for-data": cmd_runs_for_data,
     "chain": cmd_chain,
+    "flow": cmd_flow,
+    "serve": cmd_serve,
+    "history": cmd_history,
+    "runs": cmd_runs,
+    "registry": cmd_registry,
 }
 
 
@@ -208,6 +300,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--version", type=int, default=2, help="make-data: dataset version")
     parser.add_argument("--md5", help="runs-for-data: the data md5 (default: current pointer)")
+    parser.add_argument("--pull", action="store_true", help="flow: dvc pull the data first")
+    parser.add_argument("--push", action="store_true", help="flow: dvc push after a GO")
+    parser.add_argument("--register", action="store_true",
+                        help="flow: register + alias the model after a GO")
+    parser.add_argument("--require-committed", action="store_true",
+                        help="flow: refuse an uncommitted params.yaml")
+    parser.add_argument("--scheduled", action="store_true",
+                        help="flow: run with exactly the deployment's parameters")
+    parser.add_argument("--cron", default="0 3 * * 1", help="serve: the cron schedule")
+    parser.add_argument("--last", type=int, default=10, help="runs: how many records")
     args = parser.parse_args(argv)
     from .pipeline import GateRefused
     from .registry import PublishRefused

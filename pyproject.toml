@@ -13,12 +13,19 @@ dependencies = [
     "joblib>=1.4.0",
     "pyyaml>=6.0",
     "pandera[pandas]>=0.32.1",
+    "prefect==3.8.2",
 ]
 
 [dependency-groups]
 test = [
     "pytest>=8.0.0",
 ]
+
+[tool.uv]
+# prefect 3.8.2's server (also started in-process by prefect_test_harness) uses
+# fastapi.Body(min_items=...), which newer FastAPI releases reject. 0.141.1 is the
+# version the course's Week 8 lab locks with the same mlflow + prefect pins.
+constraint-dependencies = ["fastapi==0.141.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

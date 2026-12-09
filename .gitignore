@@ -19,3 +19,10 @@ data/source/
 
 # OS
 .DS_Store
+
+# Prefect local state, and the per-run record the flow appends to (docs/hw3.md R5)
+.prefect/
+prefect.db
+*.db-wal
+*.db-shm
+reports/flow_runs.jsonl
