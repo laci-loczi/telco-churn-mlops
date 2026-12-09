@@ -1,0 +1,30 @@
+# A Job template for the in-cluster checks (`make smoke`, `make split-measure`,
+# `make loadtest`); `make _job` fills in __NAME__ and __ARGS__. It runs src/main.py
+# from the serving image inside the cluster, so its requests take the same route as
+# real traffic.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+spec:
+  backoffLimit: 0  # a failed check is a result, not something to retry
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      annotations:
+        sidecar.istio.io/inject: "false"  # no proxy adding its own latency to the measurement
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: check
+          image: telco-churn-api:local
+          imagePullPolicy: IfNotPresent
+          command: ["uv", "run", "--no-dev", "--no-sync", "python", "src/main.py"]
+          args: [__ARGS__]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi

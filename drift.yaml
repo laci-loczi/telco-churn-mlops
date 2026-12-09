@@ -1,0 +1,28 @@
+# The drift report's policy (HW4 R8): what is compared with what, how, and when a
+# feature counts as drifted. Read by `uv run python src/main.py drift-report`.
+
+reference:
+  # The training split of dataset v2. `prepare` builds it from data/telco_churn.csv,
+  # whose DVC version (the md5 in data/telco_churn.csv.dvc) is pinned here: the report
+  # refuses to run if the pointer or dvc.lock name another version.
+  path: data/processed/train.csv
+  dataset_md5: 3b0bfab28a8101b4e4fdd08025a5c235
+
+current:
+  # The newest rows of the prediction log: records the service scored, which passed the
+  # contract. Below min_samples the verdict is INSUFFICIENT, not NO_DRIFT.
+  source: predictions/predictions.jsonl
+  window_rows: 2000
+  min_samples: 500
+
+# One method and threshold for every feature: PSI (population stability index) works
+# on numeric columns (Evidently bins them into deciles of the reference) and on
+# categories alike, and unlike a p-value it does not shrink as the window grows.
+# 0.1 is the usual "no significant shift" bound (0.1-0.25 moderate, > 0.25 major).
+method: psi
+threshold: 0.1
+
+numeric: [tenure, MonthlyCharges, TotalCharges]
+categorical: [gender, SeniorCitizen, Partner, Dependents, PhoneService, MultipleLines,
+              InternetService, OnlineSecurity, OnlineBackup, DeviceProtection, TechSupport,
+              StreamingTV, StreamingMovies, Contract, PaperlessBilling, PaymentMethod]

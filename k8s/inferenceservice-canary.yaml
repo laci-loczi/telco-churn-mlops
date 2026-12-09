@@ -1,0 +1,40 @@
+# The canary: inferenceservice.yaml with two changes, canaryTrafficPercent and the model
+# (release.yaml model.candidate = v2). `make isvc-canary` applies it at 0%, and
+# `make canary-shift` sets canary.percent after the smoke test passes.
+# 0 rolls back (`make rollback`); removing the field promotes (`make promote-canary`).
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: telco-churn
+  annotations:
+    serving.kserve.io/enable-tag-routing: "true"
+spec:
+  predictor:
+    canaryTrafficPercent: 10  # release.yaml canary.percent
+    minReplicas: 1
+    containers:
+      - name: kserve-container
+        image: telco-churn-api:local
+        imagePullPolicy: IfNotPresent
+        ports:
+          - containerPort: 8000
+            protocol: TCP
+        env:
+          - name: STORAGE_URI
+            value: pvc://telco-models/v2
+          - name: MODEL_PATH
+            value: /mnt/models/model.joblib
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 3
+          periodSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 384Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi

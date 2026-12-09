@@ -124,6 +124,49 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # ── HW4 Part B: monitoring ────────────────────────────────────────────────
+  # Prometheus scrapes the API by its Compose service name (api:8000) and evaluates
+  # the alert rules in ./prometheus/rules. Firing alerts show at :5660/alerts.
+  prometheus:
+    image: prom/prometheus:v3.13.2
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle   # `make prom-reload` re-reads config and rules
+    ports:
+      - "${PROMETHEUS_PORT:-5660}:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro   # config, rules and the promtool tests
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # The prediction service. `make image` builds the image only after a GO, so Compose
+  # runs it and never builds it. Starts only with the `api` profile (`make api-up`).
+  api:
+    profiles: ["api"]
+    image: telco-churn-api:local
+    environment:
+      # The prediction log for the drift report. Customer attributes: git-ignored.
+      PREDICTION_LOG_PATH: /app/predictions/predictions.jsonl
+      PREDICTION_LOG_MAX_ROWS: "${PREDICTION_LOG_MAX_ROWS:-50000}"
+    volumes:
+      - ./predictions:/app/predictions
+    ports:
+      - "${API_PORT:-5662}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    # No restart policy: R7 stops this container on purpose to make ServiceDown fire.
+
 volumes:
   postgres-data:
   s3-data:
+  prometheus-data:

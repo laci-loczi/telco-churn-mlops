@@ -1,0 +1,15 @@
+# The local cluster for the canary (HW4 R5). Create it from the repository root with
+# `make kind-up`: it mounts ./model-store into the node as the model store, and
+# publishes Istio's ingress (nodePort 30080) on the host's port 5650 (the 56xx block).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: telco
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: ./model-store
+        containerPath: /var/lib/model-store
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 5650
+        protocol: TCP

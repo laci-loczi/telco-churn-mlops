@@ -1,0 +1,27 @@
+# Prometheus for the telco churn service (HW4 R7). Started by compose.yaml; this folder
+# is mounted read-only at /etc/prometheus.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    project: telco-churn-mlops
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# No `alerting:` block: there is no Alertmanager. Pending and firing alerts show on
+# http://127.0.0.1:5660/alerts and at /api/v1/alerts.
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # `api` is the Compose service name of the prediction service (profile `api`), and
+  # 8000 its container port. Not localhost: inside this container that is Prometheus.
+  - job_name: telco-churn-api
+    scrape_interval: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]

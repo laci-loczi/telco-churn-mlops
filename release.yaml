@@ -1,0 +1,49 @@
+# Rollout plan for replacing store version v1 with v2 (same keys as Lab 10's release.yaml).
+# Check it with `make release-check`. The Makefile reads canary.percent and
+# smoke.min_probability_spread from here, so this file is what the release runs.
+
+model:
+  candidate: v2   # logreg C=0.1 (balanced): GO, ROC-AUC 0.8454, F1 0.6316, recall 0.7966
+  replaces: v1    # logreg C=1.0 (balanced): GO, ROC-AUC 0.8461, F1 0.6284, recall 0.7966
+
+# Canary: the candidate answers a share of real requests while v1 answers the rest.
+# Not shadow: the cluster cannot store and compare shadow answers. Not blue/green:
+# the two models differ by 0.001 ROC-AUC, so nothing can be learned from a 100% switch
+# that a small share would not show, and a small share limits who gets a wrong answer.
+strategy: canary
+
+canary:
+  # The retention team scores ~2,000 customers a working day (one per support call or
+  # campaign list row). 10% = ~200 a day on v2: enough to see 5xx errors, latency and
+  # a shifted churn rate within a day; a bad answer reaches at most 1 caller in 10.
+  percent: 10
+
+smoke:
+  # How far apart the churn probabilities of the two behaviour records must be
+  # (9300-AGZNL, a churner, and 4277-BWBML, a loyal customer; see smoke.py).
+  # Measured with `make smoke-local`: v1 0.9325, v2 0.9298, and the NO-GO model v3
+  # 0.1558 (it puts the churner at 0.35, below the 0.5 threshold, and the stayer at 0.19).
+  # 0.5 sits far from both sides: it fails a flat model without failing a retrain.
+  min_probability_spread: 0.5
+
+load:
+  # Estimates. Peak: a campaign tool scoring a call list in bursts (~5 req/s), plus
+  # the CRM screen; the CRM shows the score while the agent is on the phone.
+  expected_rps: 5
+  max_p95_ms: 250      # the CRM screen must not wait noticeably for the score
+  max_error_rate: 0.01 # 5xx share; twice the 99.5% SLO's 0.5% budget (slo.yaml), so a
+                       # canary at this rate for long would burn the month's budget
+
+promote:
+  when:
+    - every smoke check passed against the candidate's own address before it got traffic
+    - 24 hours at canary.percent with the candidate's 5xx rate under max_error_rate
+    - the candidate's p95 latency under max_p95_ms over the same 24 hours
+    - the candidate's share of churn predictions within 5 points of v1's over the same day
+
+rollback:
+  when:
+    - any smoke check fails against the candidate
+    - the candidate's 5xx rate stays above max_error_rate for 10 minutes
+    - the candidate's share of churn predictions moves more than 10 points from v1's over 4 hours
+    - the gate verdict recorded for the candidate's run is anything but GO

@@ -1,0 +1,62 @@
+# promtool unit tests for rules/service.yml: `make alerts-test`. No server, no clock.
+rule_files:
+  - ../rules/service.yml
+
+evaluation_interval: 15s
+
+tests:
+  # The service stops answering scrapes at minute 2: pending first, firing after 1m.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="telco-churn-api", instance="api:8000"}'
+        values: '1x8 0x12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service: telco-churn-api
+              job: telco-churn-api
+              instance: api:8000
+            exp_annotations:
+              summary: "telco-churn-api is not answering scrapes"
+              description: "Prometheus could not scrape api:8000 for over a minute. Check `docker compose ps api` and its logs; the CRM is getting no scores."
+
+  # 10% of valid requests fail (above 7.2%), plus many 422s that must not count.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="telco-churn-api", route="/predict", status="200"}'
+        values: '0+90x90'
+      - series: 'http_requests_total{job="telco-churn-api", route="/predict", status="500"}'
+        values: '0+10x90'
+      - series: 'http_requests_total{job="telco-churn-api", route="/predict", status="422"}'
+        values: '0+500x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: PredictAvailabilityBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service: telco-churn-api
+            exp_annotations:
+              summary: "/predict is burning its error budget 14.4x too fast"
+              description: "Over 7.2% of valid /predict requests have failed with a 5xx for the last hour and are still failing. At this rate the 30-day budget (216 min) is gone in about two days."
+
+  # 5% failing: under the 7.2% threshold, so nothing fires. If 422s counted as valid,
+  # the ratio would drop further; if they counted as bad, it would fire: neither.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="telco-churn-api", route="/predict", status="200"}'
+        values: '0+95x90'
+      - series: 'http_requests_total{job="telco-churn-api", route="/predict", status="503"}'
+        values: '0+5x90'
+      - series: 'http_requests_total{job="telco-churn-api", route="/predict", status="422"}'
+        values: '0+500x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: PredictAvailabilityBudgetBurnFast
+        exp_alerts: []

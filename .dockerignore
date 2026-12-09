@@ -1,0 +1,25 @@
+# Not sent to `docker build`. The image needs pyproject.toml, uv.lock, README.md,
+# src/ and models/model.joblib, nothing else.
+.venv/
+.git/
+.dvc/cache/
+.dvc/tmp/
+.pytest_cache/
+**/__pycache__/
+*.pyc
+# Secrets: .env must never reach an image layer.
+.env
+# Data and run state
+data/
+mlruns/
+reports/
+metrics/
+predictions/
+model-store/
+.kserve/
+.prefect/
+# Mounted into other containers, not part of the API image
+prometheus/
+k8s/
+docs/
+tests/

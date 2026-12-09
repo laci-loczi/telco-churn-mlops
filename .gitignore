@@ -26,3 +26,15 @@ prefect.db
 *.db-wal
 *.db-shm
 reports/flow_runs.jsonl
+
+# HW4: never committed
+# the published model versions (the cluster mounts this folder)
+model-store/
+# the prediction log: customer attributes of every scored request
+predictions/
+# the downloaded KServe installer, and any kubeconfig (it grants access to a cluster)
+.kserve/
+kubeconfig
+*.kubeconfig
+# Evidently's HTML report (large; reports/drift.json is the committed summary)
+reports/drift.html

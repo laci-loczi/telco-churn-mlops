@@ -1,0 +1,28 @@
+# The model store as a volume: ./model-store on the laptop, mounted into the kind node
+# at /var/lib/model-store (kind-cluster.yaml). Each store version is a directory;
+# KServe's storage initializer copies pvc://telco-models/<version> to /mnt/models.
+# hostPath is acceptable only because the "node" is a local container.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: telco-models
+spec:
+  capacity:
+    storage: 256Mi
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain  # deleting the claim keeps the models
+  storageClassName: ""                   # empty: no dynamically provisioned volume
+  hostPath:
+    path: /var/lib/model-store
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: telco-models
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: telco-models
+  resources:
+    requests:
+      storage: 256Mi

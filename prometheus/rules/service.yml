@@ -1,0 +1,51 @@
+# Alerting rules for the prediction service. Thresholds come from ../../slo.yaml;
+# tests/test_slo.py checks that they agree, prometheus/tests/alerts_test.yml (promtool)
+# checks when each rule fires.
+
+groups:
+  - name: telco-churn-api
+    interval: 15s
+    rules:
+
+      # PAGE. `up` is 0 when a scrape fails. The SLO ratio cannot see a dead service:
+      # with no requests there are no errors, so this is the only rule that notices.
+      # Page, not ticket: every /predict call fails while it fires, and at 216 min of
+      # budget a month an outage left until the next working day spends all of it.
+      - alert: ServiceDown
+        expr: up{job="telco-churn-api"} == 0
+        for: 1m
+        labels:
+          severity: page
+          service: telco-churn-api
+        annotations:
+          summary: "telco-churn-api is not answering scrapes"
+          description: >-
+            Prometheus could not scrape {{ $labels.instance }} for over a minute. Check
+            `docker compose ps api` and its logs; the CRM is getting no scores.
+
+      # PAGE. The availability SLO burning 14.4x too fast over 1h and still over 5m:
+      # 2% of the 30-day budget in one hour. Threshold 14.4 x (1 - 0.995) = 0.072.
+      # 422s are not valid requests (slo.yaml), so they are left out of both sides.
+      - alert: PredictAvailabilityBudgetBurnFast
+        expr: |
+          (
+            (sum(rate(http_requests_total{job="telco-churn-api",route="/predict",status=~"5.."}[1h])) or vector(0))
+            /
+            sum(rate(http_requests_total{job="telco-churn-api",route="/predict",status!~"4.."}[1h]))
+          ) > 0.072
+          and
+          (
+            (sum(rate(http_requests_total{job="telco-churn-api",route="/predict",status=~"5.."}[5m])) or vector(0))
+            /
+            sum(rate(http_requests_total{job="telco-churn-api",route="/predict",status!~"4.."}[5m]))
+          ) > 0.072
+        for: 2m
+        labels:
+          severity: page
+          service: telco-churn-api
+        annotations:
+          summary: "/predict is burning its error budget 14.4x too fast"
+          description: >-
+            Over 7.2% of valid /predict requests have failed with a 5xx for the last hour
+            and are still failing. At this rate the 30-day budget (216 min) is gone in
+            about two days.

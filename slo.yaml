@@ -1,0 +1,35 @@
+# The availability SLO of the prediction service (HW4 R7). A file of its own: changing a
+# target must not retrain the model, so it is not in params.yaml.
+# prometheus/rules/service.yml derives its thresholds from this file;
+# tests/test_slo.py checks that the two agree. `make slo-budget` prints the budget.
+
+service: telco-churn-api
+
+objectives:
+  availability:
+    route: /predict
+    # SLI = good requests / valid requests, both counted on POST /predict.
+    sli:
+      valid: requests to /predict that did not end in a 4xx (status !~ "4..")
+      good: valid requests answered with a 2xx (status =~ "2..")
+    # A 422 is NOT a valid request: the contract rejected the caller's record, which is
+    # the service working as designed, so a caller sending bad data can neither burn our
+    # budget nor hide our real 5xx errors in a larger denominator.
+    # A 503 (no model loaded) and any 500 are valid and bad.
+    target: 0.995
+    window_days: 30
+    # Error budget: (1 - 0.995) * 30 d * 1440 min/d = 0.005 * 43,200 min = 216 min (3 h 36 min).
+    # Why 99.5% and not 99.9%: one replica on one node, so a restart or a release already
+    # costs minutes; the CRM screen can show the customer without a score, so a few hours
+    # a month without one costs little; 99.9% (43 min) would leave no room for releases.
+
+# Burn-rate alert (Google SRE Workbook, "Alerting on SLOs", table 5-8): a burn rate of 1
+# spends the budget exactly over the window. 14.4x for 1 h spends 2% of the budget.
+burn_rate_alerts:
+  - name: fast
+    burn_rate: 14.4
+    long_window: 1h
+    short_window: 5m
+    severity: page   # 2% of a month's budget in one hour: someone must look now
+
+# Not promised: correct predictions (no labels at serving time), latency, throughput.

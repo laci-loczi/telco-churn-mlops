@@ -1,0 +1,42 @@
+# The serving version (release.yaml model.replaces = v1): our image, loading model v1
+# from the store when the pod starts. `make isvc-deploy`. After a canary, re-apply it
+# only through `make rollback-reapply` (at 0% first): applied bare, it would send 100% to
+# the newest ready revision, the candidate, until the new v1 revision is up.
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: telco-churn
+  annotations:
+    # each revision gets its own address (latest-..., prev-...) besides its traffic share,
+    # so the smoke test can reach the canary at 0%
+    serving.kserve.io/enable-tag-routing: "true"
+spec:
+  predictor:
+    minReplicas: 1  # one pod always up: no cold start inside a measurement
+    containers:
+      - name: kserve-container  # KServe mounts the model only into a container with this name
+        image: telco-churn-api:local
+        imagePullPolicy: IfNotPresent  # loaded with `kind load docker-image`, in no registry
+        ports:
+          - containerPort: 8000
+            protocol: TCP
+        env:
+          # the storage initializer copies this store version to /mnt/models first
+          - name: STORAGE_URI
+            value: pvc://telco-models/v1
+          - name: MODEL_PATH
+            value: /mnt/models/model.joblib
+        readinessProbe:
+          httpGet:
+            path: /health  # 503 until the model is loaded
+            port: 8000
+          initialDelaySeconds: 3
+          periodSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 384Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi

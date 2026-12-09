@@ -26,6 +26,28 @@ Orchestration (HW3, needs the Prefect server from compose.yaml):
     history                     flow/task runs by state, retried tasks, deployments
     runs [--last N]             the last N run records (reports/flow_runs.jsonl)
     registry                    every registered version, its run and the alias
+
+Serving, rollout and monitoring (HW4; the Makefile wraps these):
+    serve-api [--port P]        the FastAPI service with uvicorn (default port 5641)
+    bake-info                   the provenance `make image` bakes, as KEY=value lines
+    model-publish --store-version vN [--force]
+                                copy the current model into model-store/vN (GO only)
+    model-publish-variant --store-version vN --set train.C=0.1 [--set ...] [--force]
+                                retrain with other params, publish, restore the commit
+    store-list                  the store's versions and their gate verdicts
+    release-check               is release.yaml complete?
+    release-value --key K       one value from release.yaml (for the Makefile)
+    smoke [--url U] [--host H] [--store-version vN] [--min-spread X]
+                                the smoke test; in-process against a store version
+                                without --url. Exits 1 unless every check passes
+    split-measure --url U --requests N --declared P
+                                count which version/revision answered (in the cluster)
+    loadtest --url U --requests N --concurrency-levels 1,4,16
+    traffic --url U --from CSV [--limit N] [--rate R]
+                                POST the rows of a CSV to a running service
+    metrics-show                /metrics after a few in-process requests
+    slo-budget                  the SLO's error budget, with the arithmetic
+    drift-report                Evidently: reference (train split) vs prediction log
 """
 
 from __future__ import annotations
@@ -261,6 +283,216 @@ def cmd_runs(settings, args) -> None:
         print(format_record(record))
 
 
+# ── HW4: serving, rollout, monitoring ────────────────────────────────────────
+
+def cmd_serve_api(settings, args) -> None:
+    import uvicorn
+
+    port = args.port or 5641
+    print(f"serving on http://127.0.0.1:{port}  (docs at /docs)")
+    uvicorn.run("mlops_project.api:app", host="127.0.0.1", port=port, workers=1)
+
+
+def cmd_bake_info(settings, args) -> None:
+    """KEY=value lines for `make image`; GATE_VERDICT counts only if it is for this run."""
+    import shlex
+
+    from .registry import publish_decision
+    from .store import registry_version
+
+    run_id = json.loads(settings.run_info_path.read_text(encoding="utf-8")).get("run_id") \
+        if settings.run_info_path.exists() else None
+    gate = json.loads(settings.gate_path.read_text(encoding="utf-8")) \
+        if settings.gate_path.exists() else None
+    allowed, reason = publish_decision(gate, run_id)
+    verdict = (gate or {}).get("verdict", "none")
+    if not allowed and verdict == "GO":
+        verdict = "STALE"  # a GO, but recorded for another run than the model in models/
+    values = {"RUN_ID": run_id or "none", "GATE_VERDICT": verdict, "GATE_REASON": reason,
+              "CRITERIA_VERSION": (gate or {}).get("criteria_version", "none"),
+              "MODEL_VERSION": registry_version(settings, run_id) or "none"}
+    for key, value in values.items():
+        print(f"{key}={shlex.quote(str(value))}")
+
+
+def cmd_model_publish(settings, args) -> None:
+    from .store import format_versions, list_versions, publish_version
+
+    result = publish_version(settings, args.store_version or "v1", force=args.force)
+    record = result["provenance"]
+    print(f"published {result['version']} -> {result['path']}  "
+          f"(run {record['run_id']}, gate {record['gate_verdict']}"
+          f"{', FORCED' if record['forced'] else ''})")
+    print(format_versions(list_versions(settings)))
+
+
+def cmd_model_publish_variant(settings, args) -> None:
+    from .store import format_versions, list_versions, publish_variant
+
+    if not args.set:
+        raise SystemExit("give at least one --set section.key=value, e.g. --set train.C=0.1")
+    overrides = dict(item.split("=", 1) for item in args.set)
+    code = publish_variant(settings, args.store_version or "v2", overrides, force=args.force)
+    print(format_versions(list_versions(settings)))
+    sys.exit(code)
+
+
+def cmd_store_list(settings, args) -> None:
+    from .store import format_versions, list_versions, store_dir
+
+    print(f"  {store_dir(settings)}")
+    print(format_versions(list_versions(settings)))
+
+
+def cmd_release_check(settings, args) -> None:
+    from .release import load_release, problems
+    from .store import PROVENANCE_FILE, store_dir
+
+    release = load_release()
+    found = problems(release)
+    if not found:
+        for key in ("candidate", "replaces"):
+            version = release["model"][key]
+            record_path = store_dir(settings) / version / PROVENANCE_FILE
+            if not record_path.exists():
+                found.append(f"`model.{key}` {version} is not in the model store")
+            elif json.loads(record_path.read_text(encoding="utf-8")).get("gate_verdict") != "GO":
+                found.append(f"`model.{key}` {version} has no GO verdict in the store")
+    if found:
+        print("release.yaml is not ready:\n" + "\n".join(f"  - {p}" for p in found))
+        sys.exit(1)
+    print("release.yaml is complete.")
+
+
+def cmd_release_value(settings, args) -> None:
+    from .release import load_release, value
+
+    print(value(load_release(), args.key))
+
+
+def _quiet_in_process() -> None:
+    """In-process runs print a report; the per-request JSON access log would bury it."""
+    import logging
+    import warnings
+
+    warnings.filterwarnings("ignore", message="Using `httpx` with `starlette.testclient`")
+    logging.getLogger("telco.access").setLevel(logging.WARNING)
+
+
+def cmd_smoke(settings, args) -> None:
+    import os
+
+    from .smoke import DEFAULT_MIN_SPREAD, format_smoke, run_smoke
+    from .store import MODEL_FILE, store_dir
+
+    if args.url:
+        import httpx
+
+        client = httpx.Client(base_url=args.url, timeout=15.0,
+                              headers={"Host": args.host} if args.host else None)
+        target = args.url + (f" (Host: {args.host})" if args.host else "")
+    else:
+        _quiet_in_process()
+        from fastapi.testclient import TestClient
+
+        from .api import create_app
+
+        if args.store_version:
+            model = store_dir(settings) / args.store_version / MODEL_FILE
+            if not model.exists():
+                raise SystemExit(f"{model} does not exist: `make store-list`")
+            os.environ["MODEL_PATH"] = str(model)
+        client = TestClient(create_app())
+        _quiet_in_process()
+        target = f"in-process app, MODEL_PATH={os.getenv('MODEL_PATH', '(working tree)')}"
+    min_spread = args.min_spread if args.min_spread is not None else DEFAULT_MIN_SPREAD
+    report = run_smoke(client, expect_version=args.store_version, min_spread=min_spread)
+    print(format_smoke(report, target))
+    if report["verdict"] != "PASS":
+        sys.exit(1)
+
+
+def cmd_split_measure(settings, args) -> None:
+    from .loadtest import format_split, run_load, summarise
+
+    result = run_load(args.url, host=args.host, requests=args.requests or 200, concurrency=1)
+    print(format_split(summarise(result), declared=args.declared))
+
+
+def cmd_loadtest(settings, args) -> None:
+    from .loadtest import format_load, run_load, summarise
+
+    levels = [int(c) for c in (args.concurrency_levels or "1,4,16").split(",")]
+    rows = [summarise(run_load(args.url, host=args.host, requests=args.requests or 200,
+                               concurrency=level)) for level in levels]
+    print(f"  target {args.url}, {args.requests or 200} requests per level")
+    print(format_load(rows, args.max_p95_ms, args.max_error_rate))
+
+
+def cmd_traffic(settings, args) -> None:
+    from pathlib import Path
+
+    from .traffic import records_from_csv, send
+
+    source = Path(getattr(args, "from") or "data/processed/test.csv")
+    records = records_from_csv(source, args.limit)
+    url = args.url or "http://127.0.0.1:5662"
+    print(f"  sending {len(records)} records from {source} to {url}/predict "
+          f"(~{args.rate}/s, a violation every {args.violations_every or 'never'}, "
+          f"an unknown path every {args.unknown_every or 'never'})")
+    statuses = send(url, records, rate=args.rate, violations_every=args.violations_every,
+                    unknown_every=args.unknown_every)
+    print(f"  statuses: {dict(sorted(statuses.items(), key=str))}")
+    if statuses.get("unreachable"):
+        sys.exit(1)
+
+
+def cmd_metrics_show(settings, args) -> None:
+    from fastapi.testclient import TestClient
+    from prometheus_client import CollectorRegistry
+
+    from .api import create_app
+    from .metrics import render
+    from .smoke import CLEAR_CHURNER, CLEAR_STAYER, FORBIDDEN
+
+    _quiet_in_process()
+    registry = CollectorRegistry()
+    client = TestClient(create_app(registry))
+    _quiet_in_process()
+    client.get("/health")
+    client.post("/predict", json=CLEAR_CHURNER)
+    client.post("/predict", json=CLEAR_STAYER)
+    client.post("/predict", json=FORBIDDEN)
+    client.get("/customers/9300-AGZNL")
+    client.get("/customers/4277-BWBML")
+    print("  in-process: GET /health, 2 valid + 1 forbidden POST /predict, "
+          "2 GETs to paths that do not exist")
+    for line in render(registry).splitlines():
+        if line.startswith(("http_requests_total", "model_")) or (
+                line.startswith("http_request_duration_seconds_bucket") and "/predict" in line):
+            print("   ", line)
+
+
+def cmd_slo_budget(settings, args) -> None:
+    from .slo import format_budget, load_slo
+
+    print(format_budget(load_slo()))
+
+
+def cmd_drift_report(settings, args) -> None:
+    from pathlib import Path
+
+    from .drift import build_report, format_report, load_policy, write_report
+
+    root = settings.project_root
+    report = build_report(load_policy(), root,
+                          source=Path(args.log) if args.log else None,
+                          html_path=root / "reports" / "drift.html")
+    write_report(report, root / "reports" / "drift.json")
+    print(format_report(report))
+    print("\n  wrote reports/drift.json and reports/drift.html")
+
+
 COMMANDS = {
     "validate": cmd_validate,
     "prepare": cmd_prepare,
@@ -281,6 +513,20 @@ COMMANDS = {
     "history": cmd_history,
     "runs": cmd_runs,
     "registry": cmd_registry,
+    "serve-api": cmd_serve_api,
+    "bake-info": cmd_bake_info,
+    "model-publish": cmd_model_publish,
+    "model-publish-variant": cmd_model_publish_variant,
+    "store-list": cmd_store_list,
+    "release-check": cmd_release_check,
+    "release-value": cmd_release_value,
+    "smoke": cmd_smoke,
+    "split-measure": cmd_split_measure,
+    "loadtest": cmd_loadtest,
+    "traffic": cmd_traffic,
+    "metrics-show": cmd_metrics_show,
+    "slo-budget": cmd_slo_budget,
+    "drift-report": cmd_drift_report,
 }
 
 
@@ -310,6 +556,31 @@ def main(argv: list[str] | None = None) -> None:
                         help="flow: run with exactly the deployment's parameters")
     parser.add_argument("--cron", default="0 3 * * 1", help="serve: the cron schedule")
     parser.add_argument("--last", type=int, default=10, help="runs: how many records")
+    # HW4
+    parser.add_argument("--port", type=int, help="serve-api: port (default 5641)")
+    parser.add_argument("--store-version", help="model-publish*/smoke: a store version, e.g. v2")
+    parser.add_argument("--force", action="store_true",
+                        help="model-publish*: publish a model without a GO")
+    parser.add_argument("--set", action="append",
+                        help="model-publish-variant: section.key=value in params.yaml")
+    parser.add_argument("--key", help="release-value: a dotted key, e.g. canary.percent")
+    parser.add_argument("--url", help="smoke/split-measure/loadtest/traffic: the endpoint")
+    parser.add_argument("--host", help="smoke/split-measure/loadtest: a Host header")
+    parser.add_argument("--min-spread", type=float,
+                        help="smoke: smoke.min_probability_spread from release.yaml")
+    parser.add_argument("--requests", type=int, help="split-measure/loadtest: requests")
+    parser.add_argument("--declared", type=int, help="split-measure: the canary percentage")
+    parser.add_argument("--concurrency-levels", help="loadtest: e.g. 1,4,16")
+    parser.add_argument("--max-p95-ms", type=float, help="loadtest: load.max_p95_ms")
+    parser.add_argument("--max-error-rate", type=float, help="loadtest: load.max_error_rate")
+    parser.add_argument("--from", help="traffic: a CSV of records (default the test split)")
+    parser.add_argument("--limit", type=int, help="traffic: send only the first N rows")
+    parser.add_argument("--rate", type=float, default=50.0, help="traffic: requests/second")
+    parser.add_argument("--violations-every", type=int, default=0,
+                        help="traffic: every k-th record is one the contract rejects")
+    parser.add_argument("--unknown-every", type=int, default=0,
+                        help="traffic: a GET to an unknown path after every k-th record")
+    parser.add_argument("--log", help="drift-report: a prediction log other than drift.yaml's")
     args = parser.parse_args(argv)
     from .pipeline import GateRefused
     from .registry import PublishRefused

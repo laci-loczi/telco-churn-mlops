@@ -14,11 +14,21 @@ dependencies = [
     "pyyaml>=6.0",
     "pandera[pandas]>=0.32.1",
     "prefect==3.8.2",
+    # HW4: the prediction service and its metrics (Labs 9 and 11)
+    "fastapi>=0.141.1",
+    "uvicorn[standard]>=0.52.1",
+    "httpx>=0.28.1",
+    "prometheus-client>=0.26.0",
 ]
 
 [dependency-groups]
 test = [
     "pytest>=8.0.0",
+]
+# HW4 R8: the drift report. A group of its own, so the serving image
+# (`uv sync --no-dev`) never installs Evidently and its web/plotting stack.
+drift = [
+    "evidently==0.7.21",
 ]
 
 [tool.uv]
@@ -31,6 +41,9 @@ constraint-dependencies = ["fastapi==0.141.1"]
 testpaths = ["tests"]
 markers = [
     "live: needs the Docker Compose stack (MLflow) running; skipped otherwise",
+]
+filterwarnings = [
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
 ]
 
 [build-system]
