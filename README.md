@@ -6,14 +6,14 @@ Customer Churn dataset (7,043 customers, 21 columns). See [docs/proposal.md](doc
 and [docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md).
 
 This repository grows across HW1–HW5 ([HOMEWORK.md](HOMEWORK.md)). Evidence:
-[docs/hw1.md](docs/hw1.md) (data versioning, tracking) and [docs/hw2.md](docs/hw2.md)
-(validation and evaluation gates).
+[docs/hw1.md](docs/hw1.md) (data versioning, tracking), [docs/hw2.md](docs/hw2.md)
+(validation and evaluation gates) and [docs/hw3.md](docs/hw3.md) (orchestration with Prefect).
 
 ## What is where
 
 | Path | What |
 | --- | --- |
-| `compose.yaml`, `mlflow.Dockerfile` | Postgres + Silo + MLflow |
+| `compose.yaml`, `mlflow.Dockerfile`, `init-prefect-db.sh` | Postgres + Silo + MLflow + Prefect server |
 | `.env.example` | configuration template (copy to `.env`, which is git-ignored) |
 | `data/telco_churn.csv.dvc` | DVC pointer to the dataset (the CSV itself is not in Git) |
 | `dvc.yaml`, `dvc.lock`, `params.yaml` | the pipeline `validate -> prepare -> train -> evaluate -> gate`, its lock, its hyperparameters, slices and `acceptance` criteria |
@@ -22,6 +22,8 @@ This repository grows across HW1–HW5 ([HOMEWORK.md](HOMEWORK.md)). Evidence:
 | `metrics/metrics.json`, `metrics/slices.json` | committed aggregate and per-slice test metrics |
 | `metrics/baseline.json` | the recorded champion (`@staging`) the gate compares against |
 | `models/run.json` | the MLflow run id of the current pipeline model (committed) |
+| `src/mlops_project/flows.py`, `tasks.py` | the Prefect flow and its tasks (HW3) |
+| `reports/flow_runs.jsonl` | one record per flow run, success or failure (git-ignored) |
 | `src/mlops_project/` | the code; `src/main.py` is the CLI entry point |
 | `tests/` | unit tests (no dataset and no Docker needed) |
 
@@ -35,6 +37,7 @@ This project uses the **56xx** block, so it can run next to the course labs (whi
 | Silo S3 API (DVC remote) | `5610` | 9000 |
 | Silo console | `5611` → http://127.0.0.1:5611 | 9001 |
 | Postgres | `5632` | 5432 |
+| Prefect UI / API | `5620` → http://127.0.0.1:5620 (API: `/api`) | 4200 |
 
 To change a port, edit it in `.env`. If you change `S3_API_PORT`, also run
 `dvc remote modify --local storage endpointurl http://127.0.0.1:<port>`.
@@ -54,7 +57,7 @@ cp .env.example .env
 set -a && . ./.env && set +a           # export AWS_* so DVC can reach Silo
 
 # 3. services
-docker compose up -d --wait            # postgres, s3 (Silo), mlflow all healthy
+docker compose up -d --wait            # postgres, s3 (Silo), mlflow, prefect all healthy
 
 # 4. data + pipeline
 uv run dvc pull                        # fetch the dataset (and cached outputs) from Silo
@@ -88,6 +91,21 @@ uv run python src/main.py measure          # the numbers behind every threshold 
 ```
 
 `register` publishes only when `reports/gate.json` is a GO for the model in `models/run.json`.
+
+### The flow (HW3)
+
+```bash
+uv run python src/main.py flow                 # manual run: dvc repro + gate, recorded in Prefect
+uv run python src/main.py flow --register      # ... and register + alias the model on a GO
+uv run python src/main.py flow --scheduled     # the deployment's entry point and parameters
+uv run python src/main.py serve                # deployment weekly-retrain, cron "0 3 * * 1"
+uv run python src/main.py runs                 # the run records (reports/flow_runs.jsonl)
+uv run python src/main.py history              # runs by state, retries, schedule
+```
+
+A fresh clone has no data in its Silo: see [docs/hw3.md](docs/hw3.md) ("Setup") for rebuilding
+dataset v2 from the public IBM file and seeding the remote. A Postgres volume created before
+HW3 needs the `prefectdb` database created once (same section).
 
 ### Other commands
 
